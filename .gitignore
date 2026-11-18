@@ -1,0 +1,31 @@
+# Windows junk files
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+~$*
+*.tmp
+*So_Do_Cat_Thep[1-9]*.xlsx
+
+# Python cache & virtualenv
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.env
+.venv/
+env/
+venv/
+ENV/
+
+# Large compiled binaries (Nên dùng GitHub Releases để lưu trữ binary)
+*.exe
+build/
+dist/
+*.spec
+
+# IDE & Editor files
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace

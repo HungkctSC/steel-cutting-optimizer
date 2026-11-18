@@ -1,0 +1,14 @@
+# BẢNG DỮ LIỆU ĐẦU VÀO CẮT THÉP (MỞ BẰNG EXCEL HOẶC NOTEPAD)
+# Cột 1: LOẠI (CAY_CHUAN = Chiều dài cây chuẩn mua mới, CAN_CAT = Đoạn cần cắt, PHOI_TON = Cây phôi tồn kho)
+# Cột 2: CHIỀU DÀI (mm)
+# Cột 3: SỐ LƯỢNG (cây)
+
+LOAI,CHIEU_DAI,SO_LUONG
+CAY_CHUAN,12000,
+CAN_CAT,5880,14
+CAN_CAT,5910,7
+CAN_CAT,5696,4
+CAN_CAT,5548,2
+CAN_CAT,280,12
+CAN_CAT,501,6
+# PHOI_TON,6250,10 (Bỏ dấu # ở đầu dòng nếu có phôi tồn kho)
