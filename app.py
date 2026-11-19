@@ -83,7 +83,9 @@ def print_ascii_table(result: dict, title: str):
     print(f" - Tổng số cây phôi sử dụng: {result['total_bars_used']} cây")
     print(f" - Số cây chuẩn mua mới:     {result['standard_bars_needed']} cây")
     print(f" - Đoạn thừa lớn nhất (Decal thu hồi): {format_number(result['max_remnant_length'])} mm")
-    print(f" - Tổng phế liệu toàn dự án:          {format_number(result['total_waste'])} mm")
+    scrap_val = result.get('total_scrap_waste', result['total_waste'])
+    print(f" - Phế liệu vụn thực tế:              {format_number(scrap_val)} mm")
+    print(f" - Tổng thép dư (Vụn + Decal cây cuối): {format_number(result['total_waste'])} mm")
     print("-" * 95)
 
 

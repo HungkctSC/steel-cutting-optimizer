@@ -81,8 +81,9 @@ class SteelCuttingGUI:
         menubar.add_cascade(label="Tệp tin", menu=file_menu) if hasattr(menubar, "add_cascade") else None
         
         preset_menu = tk.Menu(menubar, tearoff=0)
-        preset_menu.add_command(label="Nạp bảng dữ liệu mẫu xưởng (Ảnh 2)", command=self._load_preset_sample)
-        preset_menu.add_command(label="Nạp mẫu cây 12m không có phôi tồn (Ảnh 1)", command=self._load_preset_case1)
+        preset_menu.add_command(label="Nạp bài toán Cây 12m (36 cây - 4 quy cách)", command=self._load_preset_case_12m_4spec)
+        preset_menu.add_command(label="Nạp bảng dữ liệu mẫu xưởng (Cây 6m + Phôi tồn)", command=self._load_preset_sample)
+        preset_menu.add_command(label="Nạp mẫu cây 12m bài toán gốc (6 quy cách)", command=self._load_preset_case1)
         menubar.add_cascade(label="Dữ liệu mẫu", menu=preset_menu)
         
         help_menu = tk.Menu(menubar, tearoff=0)
@@ -97,7 +98,8 @@ class SteelCuttingGUI:
         toolbar = ttk.Frame(self.root, padding="6")
         toolbar.pack(fill=tk.X)
         
-        ttk.Button(toolbar, text="📋 Nạp dữ liệu mẫu (Xưởng)", command=self._load_preset_sample).pack(side=tk.LEFT, padx=4)
+        ttk.Button(toolbar, text="📋 Mẫu Cây 12m (36 cây)", command=self._load_preset_case_12m_4spec).pack(side=tk.LEFT, padx=4)
+        ttk.Button(toolbar, text="📋 Mẫu Phôi tồn xưởng (6m)", command=self._load_preset_sample).pack(side=tk.LEFT, padx=4)
         ttk.Separator(toolbar, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=8)
         ttk.Button(toolbar, text="📂 Mở file Excel / CSV", command=self.import_file).pack(side=tk.LEFT, padx=4)
         ttk.Button(toolbar, text="💾 Lưu file CSV", command=self.export_csv).pack(side=tk.LEFT, padx=4)
@@ -243,10 +245,10 @@ class SteelCuttingGUI:
         self.lbl_kpi_buy = ttk.Label(kpi_frame, text="Cây mua mới: --", font=("Segoe UI", 10, "bold"), foreground="#b91c1c")
         self.lbl_kpi_buy.pack(side=tk.LEFT, padx=12)
         
-        self.lbl_kpi_remnant = ttk.Label(kpi_frame, text="Đoạn thừa cây cuối: --", font=("Segoe UI", 10, "bold"), foreground="#15803d")
+        self.lbl_kpi_remnant = ttk.Label(kpi_frame, text="Đoạn thừa cây cuối (Decal): --", font=("Segoe UI", 10, "bold"), foreground="#15803d")
         self.lbl_kpi_remnant.pack(side=tk.LEFT, padx=12)
         
-        self.lbl_kpi_waste = ttk.Label(kpi_frame, text="Tổng phế liệu: --", font=("Segoe UI", 10, "bold"), foreground="#475569")
+        self.lbl_kpi_waste = ttk.Label(kpi_frame, text="Phế liệu vụn: --", font=("Segoe UI", 10, "bold"), foreground="#475569")
         self.lbl_kpi_waste.pack(side=tk.LEFT, padx=12)
         
         # Treeview Kết Quả
@@ -261,6 +263,8 @@ class SteelCuttingGUI:
         self.tree_res.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         res_scroll_y.pack(side=tk.RIGHT, fill=tk.Y)
         res_scroll_x.pack(side=tk.BOTTOM, fill=tk.X)
+
+        self._reset_res_headers()
         
         # Cấu hình màu xen kẽ (Zebra striping) và màu nổi bật (Tăng độ tương phản rõ rệt như Excel)
         for tree in (self.tree_demands, self.tree_inventory, self.tree_res):
@@ -359,6 +363,23 @@ class SteelCuttingGUI:
             self.tree_inventory.delete(item)
         self._apply_zebra(self.tree_inventory)
 
+    def _reset_res_headers(self):
+        """Đặt lại tiêu đề mặc định cho Bảng 3 Kết quả"""
+        cols = ["stock", "qty", "item_cut", "total_cut", "waste", "note"]
+        self.tree_res.config(columns=cols)
+        self.tree_res.heading("stock", text="Cây Nguyên (mm)")
+        self.tree_res.heading("qty", text="SL Cây")
+        self.tree_res.heading("item_cut", text="Đoạn Cần Cắt (mm)")
+        self.tree_res.heading("total_cut", text="Tổng Dài Cắt (mm)")
+        self.tree_res.heading("waste", text="Thừa (mm)")
+        self.tree_res.heading("note", text="Phân Loại")
+        self.tree_res.column("stock", anchor="center", width=120)
+        self.tree_res.column("qty", anchor="center", width=80)
+        self.tree_res.column("item_cut", anchor="center", width=150)
+        self.tree_res.column("total_cut", anchor="center", width=130)
+        self.tree_res.column("waste", anchor="center", width=100)
+        self.tree_res.column("note", anchor="w", width=190)
+
     def clear_all(self):
         for item in self.tree_demands.get_children():
             self.tree_demands.delete(item)
@@ -366,10 +387,11 @@ class SteelCuttingGUI:
             self.tree_inventory.delete(item)
         for item in self.tree_res.get_children():
             self.tree_res.delete(item)
+        self._reset_res_headers()
         self.lbl_kpi_total.config(text="Tổng cây phôi: --")
         self.lbl_kpi_buy.config(text="Cây mua mới: --")
-        self.lbl_kpi_remnant.config(text="Đoạn thừa cây cuối: --")
-        self.lbl_kpi_waste.config(text="Tổng phế liệu: --")
+        self.lbl_kpi_remnant.config(text="Đoạn thừa cây cuối (Decal): --")
+        self.lbl_kpi_waste.config(text="Phế liệu vụn: --")
         self.btn_html.config(state=tk.DISABLED)
         self.btn_excel.config(state=tk.DISABLED)
         self.current_result = None
@@ -395,6 +417,26 @@ class SteelCuttingGUI:
             self.tree_demands.insert("", tk.END, values=(format_number(l), q))
         self._apply_zebra(self.tree_demands)
         self.lbl_status.config(text="Đã nạp Bài toán 1: Cắt từ cây 12.000 mm (Ảnh 1).")
+
+    def _load_preset_case_12m_4spec(self):
+        """Nạp Bài toán Cây 12m (36 cây - 4 quy cách 2460, 2352, 492, 422)"""
+        self.clear_all()
+        self.entry_std_len.delete(0, tk.END)
+        self.entry_std_len.insert(0, "12000")
+        self.entry_kerf.delete(0, tk.END)
+        self.entry_kerf.insert(0, "0")
+        
+        demands = [
+            (2460, 30),
+            (2352, 90),
+            (492, 180),
+            (422, 120)
+        ]
+        for l, q in demands:
+            self.tree_demands.insert("", tk.END, values=(format_number(l), q))
+            
+        self._apply_zebra(self.tree_demands)
+        self.lbl_status.config(text="Đã nạp Bài toán Cây 12m (36 cây - 4 quy cách).")
 
     def _load_preset_sample(self):
         """Nạp dữ liệu bảng cắt xưởng mẫu (Ảnh 2)"""
@@ -526,6 +568,29 @@ class SteelCuttingGUI:
             qty = int(vals[1])
             inventory.append({"length": raw_len, "qty": qty})
             
+        # Cập nhật ngay lập tức tiêu đề cột Bảng 3 theo đúng các quy cách hiện có trong Bảng 1
+        current_items = sorted(demands.keys(), reverse=True)
+        cols = ["stock", "qty"] + [f"it_{it}" for it in current_items] + ["total_cut", "waste", "note"]
+        self.tree_res.config(columns=cols)
+        self.tree_res.heading("stock", text="Cây Nguyên (mm)")
+        self.tree_res.heading("qty", text="SL Cây")
+        self.tree_res.column("stock", anchor="center", width=120)
+        self.tree_res.column("qty", anchor="center", width=80)
+        for it in current_items:
+            col_id = f"it_{it}"
+            self.tree_res.heading(col_id, text=f"Cắt {format_number(it)}")
+            self.tree_res.column(col_id, anchor="center", width=95)
+        self.tree_res.heading("total_cut", text="Tổng Dài Cắt (mm)")
+        self.tree_res.heading("waste", text="Thừa (mm)")
+        self.tree_res.heading("note", text="Phân Loại")
+        self.tree_res.column("total_cut", anchor="center", width=130)
+        self.tree_res.column("waste", anchor="center", width=100)
+        self.tree_res.column("note", anchor="w", width=190)
+
+        # Xóa các dòng kết quả cũ
+        for item in self.tree_res.get_children():
+            self.tree_res.delete(item)
+
         self.btn_solve.config(state=tk.DISABLED, text="⏳ ĐANG TÍNH TOÁN...")
         self.lbl_status.config(text="Google OR-Tools CP-SAT đang giải bài toán tối ưu toàn cục...")
         
@@ -558,8 +623,9 @@ class SteelCuttingGUI:
         # Cập nhật KPI
         self.lbl_kpi_total.config(text=f"Tổng cây phôi: {result['total_bars_used']} cây")
         self.lbl_kpi_buy.config(text=f"Cây mua mới: {result['standard_bars_needed']} cây")
-        self.lbl_kpi_remnant.config(text=f"Đoạn thừa cây cuối: {format_number(result['max_remnant_length'])} mm")
-        self.lbl_kpi_waste.config(text=f"Tổng phế liệu: {format_number(result['total_waste'])} mm")
+        self.lbl_kpi_remnant.config(text=f"Đoạn thừa cây cuối (Decal): {format_number(result['max_remnant_length'])} mm")
+        scrap_w = result.get('total_scrap_waste', result['total_waste'])
+        self.lbl_kpi_waste.config(text=f"Phế liệu vụn: {format_number(scrap_w)} mm")
         
         # Cập nhật Treeview Kết quả
         items = result["items"]
