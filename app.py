@@ -93,6 +93,16 @@ def generate_html_report(result: dict, title: str, filename: str):
     """Xuất file báo cáo HTML trực quan có biểu đồ thanh thép cắt chi tiết (SVG)"""
     items = result["items"]
     
+    logo_base64 = ""
+    icon_path = os.path.join(get_base_dir(), "app_icon.png")
+    if os.path.exists(icon_path):
+        try:
+            import base64
+            with open(icon_path, "rb") as f:
+                logo_base64 = base64.b64encode(f.read()).decode("utf-8")
+        except Exception:
+            pass
+    
     colors = [
         "#2563eb", "#059669", "#d97706", "#7c3aed",
         "#db2777", "#0891b2", "#ea580c", "#4f46e5"
@@ -264,7 +274,10 @@ def generate_html_report(result: dict, title: str, filename: str):
 </head>
 <body>
     <div class="container">
-        <h1>BÁO CÁO TỐI ƯU CẮT THÉP 1D - {title.upper()}</h1>
+        <div style="display: flex; align-items: center; gap: 16px; margin-bottom: 24px;">
+            {f'<img src="data:image/png;base64,{logo_base64}" style="width: 52px; height: 52px; border-radius: 12px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1);" />' if logo_base64 else ''}
+            <h1 style="margin-bottom: 0;">BÁO CÁO TỐI ƯU CẮT THÉP 1D - {title.upper()}</h1>
+        </div>
         
         <div class="kpi-grid">
             <div class="kpi-card">

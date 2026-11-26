@@ -3,13 +3,16 @@ Giao diện đồ họa Windows (Desktop GUI) cho Phần mềm Tối ưu hóa C�
 Sử dụng Tkinter / TTK bản địa, không phụ thuộc thư viện đồ họa nặng.
 Hỗ trợ:
 - Nhập liệu bảng Đoạn cần cắt & Bảng phôi tồn kho trực tiếp trên lưới.
-- Nạp sẵn Bài 1 (12m), Bài 2 (Phôi tồn), đọc/ghi file CSV/Excel.
+- Đọc/ghi file CSV/Excel thực tế của xưởng sản xuất.
+- Chế độ ghép tồn kho không cần nhập cây mua mới (Giai đoạn 1) và nút chuyển phần còn thiếu cắt lần 2.
+- Tự động lưu và khôi phục phiên làm việc gần nhất (Session persistence).
 - Hiển thị KPI Cards và Bảng tổ hợp cắt chuẩn xưởng.
 - Nút bấm xem Báo cáo đồ họa trực quan (SVG/HTML) trên trình duyệt.
 """
 
 import os
 import sys
+import json
 import webbrowser
 import threading
 from typing import Dict, List
@@ -27,7 +30,23 @@ class SteelCuttingGUI:
         self.root.geometry("1100x760")
         self.root.minsize(950, 650)
         
-        # Thiết lập style Clam để hiển thị đường kẻ bảng (grid lines & borders) chuẩn xác
+        # Thiết lập biểu tượng Logo đặc trưng cho cửa sổ và Taskbar Windows
+        base_dir = get_base_dir()
+        icon_ico = os.path.join(base_dir, "app_icon.ico")
+        icon_png = os.path.join(base_dir, "app_icon.png")
+        if os.path.exists(icon_ico):
+            try:
+                self.root.iconbitmap(icon_ico)
+            except Exception:
+                pass
+        if os.path.exists(icon_png):
+            try:
+                self._app_icon_img = tk.PhotoImage(file=icon_png)
+                self.root.iconphoto(False, self._app_icon_img)
+            except Exception:
+                pass
+        
+        # Thiết lập style Clam để hiển thị đường kẻ bảng (grid lines & borders) chính xác
         self.style = ttk.Style()
         try:
             self.style.theme_use("clam")
@@ -63,10 +82,12 @@ class SteelCuttingGUI:
         )
                 
         self.current_result = None
+        self.current_report_file = None
         self._create_menu()
         self._create_widgets()
-        # Mặc định để trắng toàn bộ bảng để người dùng tự nhập mới, không gây nhầm lẫn
-        self.lbl_status.config(text="Sẵn sàng. Nhập quy cách cần cắt hoặc bấm 'Nạp dữ liệu mẫu' để thử nghiệm.")
+        # Nạp dữ liệu phiên làm việc gần nhất nếu có
+        self._load_last_session()
+        self.root.protocol("WM_DELETE_WINDOW", self.on_exit)
         
     def _create_menu(self):
         menubar = tk.Menu(self.root)
@@ -77,14 +98,8 @@ class SteelCuttingGUI:
         file_menu.add_separator()
         file_menu.add_command(label="Xuất kết quả ra file Excel (.xlsx)...", command=self.export_excel)
         file_menu.add_separator()
-        file_menu.add_command(label="Thoát", command=self.root.quit)
+        file_menu.add_command(label="Thoát", command=self.on_exit)
         menubar.add_cascade(label="Tệp tin", menu=file_menu) if hasattr(menubar, "add_cascade") else None
-        
-        preset_menu = tk.Menu(menubar, tearoff=0)
-        preset_menu.add_command(label="Nạp bài toán Cây 12m (36 cây - 4 quy cách)", command=self._load_preset_case_12m_4spec)
-        preset_menu.add_command(label="Nạp bảng dữ liệu mẫu xưởng (Cây 6m + Phôi tồn)", command=self._load_preset_sample)
-        preset_menu.add_command(label="Nạp mẫu cây 12m bài toán gốc (6 quy cách)", command=self._load_preset_case1)
-        menubar.add_cascade(label="Dữ liệu mẫu", menu=preset_menu)
         
         help_menu = tk.Menu(menubar, tearoff=0)
         help_menu.add_command(label="Hướng dẫn sử dụng", command=self.show_help)
@@ -94,14 +109,11 @@ class SteelCuttingGUI:
         self.root.config(menu=menubar)
 
     def _create_widgets(self):
-        # Top toolbar
+        # Top toolbar: Đã bỏ toàn bộ các nút nạp mẫu để tránh bấm nhầm gây mất dữ liệu thực tế
         toolbar = ttk.Frame(self.root, padding="6")
         toolbar.pack(fill=tk.X)
         
-        ttk.Button(toolbar, text="📋 Mẫu Cây 12m (36 cây)", command=self._load_preset_case_12m_4spec).pack(side=tk.LEFT, padx=4)
-        ttk.Button(toolbar, text="📋 Mẫu Phôi tồn xưởng (6m)", command=self._load_preset_sample).pack(side=tk.LEFT, padx=4)
-        ttk.Separator(toolbar, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=8)
-        ttk.Button(toolbar, text="📂 Mở file Excel / CSV", command=self.import_file).pack(side=tk.LEFT, padx=4)
+        ttk.Button(toolbar, text="📁 Mở file Excel / CSV", command=self.import_file).pack(side=tk.LEFT, padx=4)
         ttk.Button(toolbar, text="💾 Lưu file CSV", command=self.export_csv).pack(side=tk.LEFT, padx=4)
         ttk.Button(toolbar, text="🗑️ Xóa trắng bảng", command=self.clear_all).pack(side=tk.LEFT, padx=4)
         
@@ -250,14 +262,39 @@ class SteelCuttingGUI:
         
         self.lbl_kpi_waste = ttk.Label(kpi_frame, text="Phế liệu vụn: --", font=("Segoe UI", 10, "bold"), foreground="#475569")
         self.lbl_kpi_waste.pack(side=tk.LEFT, padx=12)
+
+        # Khung thông báo các chi tiết còn thiếu cần cắt lần 2
+        self.frame_pending = ttk.Frame(res_frame, padding="4")
+        self.lbl_pending = ttk.Label(
+            self.frame_pending,
+            text="",
+            font=("Segoe UI", 9, "bold"),
+            foreground="#b45309"
+        )
+        self.lbl_pending.pack(side=tk.LEFT, padx=6)
+        self.btn_load_pending = tk.Button(
+            self.frame_pending,
+            text="🔄 Chuyển phần còn thiếu sang Bảng 1 (để cắt lần 2)",
+            font=("Segoe UI", 9, "bold"),
+            bg="#f59e0b",
+            fg="#ffffff",
+            activebackground="#d97706",
+            activeforeground="#ffffff",
+            relief=tk.RAISED,
+            padx=8,
+            pady=2,
+            cursor="hand2",
+            command=self.load_remaining_to_demands
+        )
+        self.btn_load_pending.pack(side=tk.LEFT, padx=6)
         
         # Treeview Kết Quả
-        res_tree_container = ttk.Frame(res_frame)
-        res_tree_container.pack(fill=tk.BOTH, expand=True, pady=4)
+        self.res_tree_container = ttk.Frame(res_frame)
+        self.res_tree_container.pack(fill=tk.BOTH, expand=True, pady=4)
         
-        self.tree_res = ttk.Treeview(res_tree_container, show="headings", height=8)
-        res_scroll_y = ttk.Scrollbar(res_tree_container, orient=tk.VERTICAL, command=self.tree_res.yview)
-        res_scroll_x = ttk.Scrollbar(res_tree_container, orient=tk.HORIZONTAL, command=self.tree_res.xview)
+        self.tree_res = ttk.Treeview(self.res_tree_container, show="headings", height=8)
+        res_scroll_y = ttk.Scrollbar(self.res_tree_container, orient=tk.VERTICAL, command=self.tree_res.yview)
+        res_scroll_x = ttk.Scrollbar(self.res_tree_container, orient=tk.HORIZONTAL, command=self.tree_res.xview)
         self.tree_res.configure(yscrollcommand=res_scroll_y.set, xscrollcommand=res_scroll_x.set)
         
         self.tree_res.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
@@ -280,6 +317,119 @@ class SteelCuttingGUI:
                 continue
             tag = "even" if idx % 2 == 0 else "odd"
             tree.item(item, tags=(tag,))
+
+    # --- QUẢN LÝ LƯU TRỮ PHIÊN LÀM VIỆC (SESSION PERSISTENCE) ---
+    def _save_current_session(self):
+        """Tự động lưu trạng thái dữ liệu các bảng và thông số vào session_state.json"""
+        demands = []
+        for child in self.tree_demands.get_children():
+            vals = self.tree_demands.item(child)["values"]
+            raw_len = int(str(vals[0]).replace(".", "").replace(",", ""))
+            qty = int(vals[1])
+            demands.append({"length": raw_len, "qty": qty})
+
+        inventory = []
+        for child in self.tree_inventory.get_children():
+            vals = self.tree_inventory.item(child)["values"]
+            raw_len = int(str(vals[0]).replace(".", "").replace(",", ""))
+            qty = int(vals[1])
+            inventory.append({"length": raw_len, "qty": qty})
+
+        state = {
+            "standard_stock_length": self.entry_std_len.get().strip(),
+            "kerf": self.entry_kerf.get().strip(),
+            "demands": demands,
+            "inventory": inventory
+        }
+        base_dir = get_base_dir()
+        file_path = os.path.join(base_dir, "session_state.json")
+        try:
+            with open(file_path, "w", encoding="utf-8") as f:
+                json.dump(state, f, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
+
+    def _load_last_session(self):
+        """Khôi phục dữ liệu phiên làm việc gần nhất nếu có"""
+        base_dir = get_base_dir()
+        file_path = os.path.join(base_dir, "session_state.json")
+        if not os.path.exists(file_path):
+            return
+        try:
+            with open(file_path, "r", encoding="utf-8") as f:
+                state = json.load(f)
+
+            std_len = state.get("standard_stock_length", "")
+            self.entry_std_len.delete(0, tk.END)
+            self.entry_std_len.insert(0, std_len)
+
+            kerf = state.get("kerf", "0")
+            self.entry_kerf.delete(0, tk.END)
+            self.entry_kerf.insert(0, kerf)
+
+            for item in self.tree_demands.get_children():
+                self.tree_demands.delete(item)
+            for d in state.get("demands", []):
+                self.tree_demands.insert("", tk.END, values=(format_number(d["length"]), d["qty"]))
+            self._apply_zebra(self.tree_demands)
+
+            for item in self.tree_inventory.get_children():
+                self.tree_inventory.delete(item)
+            for inv in state.get("inventory", []):
+                self.tree_inventory.insert("", tk.END, values=(format_number(inv["length"]), inv["qty"]))
+            self._apply_zebra(self.tree_inventory)
+
+            if state.get("demands") or state.get("inventory"):
+                self.lbl_status.config(text="Đã tự động tải lại dữ liệu phiên làm việc gần nhất.")
+        except Exception:
+            pass
+
+    def on_exit(self):
+        """Lưu lại phiên làm việc trước khi đóng cửa sổ"""
+        try:
+            self._save_current_session()
+        except Exception:
+            pass
+        self.root.destroy()
+
+    def load_remaining_to_demands(self):
+        """Chuyển phần còn thiếu sang Bảng 1 để cắt tiếp lần 2 bằng cây chuẩn mua mới"""
+        if not self.current_result:
+            return
+        rem = self.current_result.get("remaining_demands", {})
+        missing = {k: v for k, v in rem.items() if v > 0}
+        if not missing:
+            messagebox.showinfo("Thông báo", "Tất cả các chi tiết đã được cắt đủ trong kho phôi, không còn chi tiết nào thiếu!")
+            return
+
+        # Nạp các chi tiết còn thiếu vào Bảng 1
+        for item in self.tree_demands.get_children():
+            self.tree_demands.delete(item)
+        for it_len, qty in sorted(missing.items(), reverse=True):
+            self.tree_demands.insert("", tk.END, values=(format_number(it_len), qty))
+
+        # Làm rỗng Bảng 2 phôi tồn vì đã xả hết ở lần 1
+        for item in self.tree_inventory.get_children():
+            self.tree_inventory.delete(item)
+
+        self._apply_zebra(self.tree_demands)
+        self._apply_zebra(self.tree_inventory)
+
+        # Ẩn khung thông báo còn thiếu
+        self.frame_pending.pack_forget()
+
+        # Đặt con trỏ vào ô nhập chiều dài cây mua mới để người dùng gõ
+        self.entry_std_len.focus_set()
+        self.entry_std_len.select_range(0, tk.END)
+
+        self._save_current_session()
+        self.lbl_status.config(text="Đã nạp danh sách thiếu vào Bảng 1. Nhập chiều dài cây mua mới (VD: 6000 hoặc 12000) rồi bấm [F5] để cắt lần 2.")
+        messagebox.showinfo(
+            "Cắt lần 2 (Mua mới)",
+            "Đã chuyển các quy cách còn thiếu vào Bảng 1 và làm trống Bảng phôi tồn kho!\n\n"
+            "Bây giờ bạn hãy nhập chiều dài cây chuẩn cần mua mới (ví dụ: 6000 hoặc 12000 mm)\n"
+            "sau đó bấm [BẮT ĐẦU TÍNH TOÁN TỐI ƯU HÓA (F5)] để giải tiếp lần 2."
+        )
 
     # --- CÁC HÀM XỬ LÝ PHÍM TẮT & ĐIỀU HƯỚNG NHẬP LIỆU BẢNG ---
     def _on_dem_len_enter(self):
@@ -324,6 +474,7 @@ class SteelCuttingGUI:
             self.entry_dem_len.delete(0, tk.END)
             self.entry_dem_qty.delete(0, tk.END)
             self.entry_dem_len.focus_set()
+            self._save_current_session()
         except ValueError:
             messagebox.showwarning("Lỗi nhập", "Vui lòng nhập chiều dài và số lượng là số nguyên dương!")
             self.entry_dem_len.focus_set()
@@ -333,6 +484,7 @@ class SteelCuttingGUI:
         for item in selected:
             self.tree_demands.delete(item)
         self._apply_zebra(self.tree_demands)
+        self._save_current_session()
 
     def add_inventory(self):
         val_l = self.entry_inv_len.get().strip().replace(".", "").replace(",", "")
@@ -353,6 +505,7 @@ class SteelCuttingGUI:
             self.entry_inv_len.delete(0, tk.END)
             self.entry_inv_qty.delete(0, tk.END)
             self.entry_inv_len.focus_set()
+            self._save_current_session()
         except ValueError:
             messagebox.showwarning("Lỗi nhập", "Vui lòng nhập chiều dài và số lượng phôi tồn là số nguyên dương!")
             self.entry_inv_len.focus_set()
@@ -362,6 +515,7 @@ class SteelCuttingGUI:
         for item in selected:
             self.tree_inventory.delete(item)
         self._apply_zebra(self.tree_inventory)
+        self._save_current_session()
 
     def _reset_res_headers(self):
         """Đặt lại tiêu đề mặc định cho Bảng 3 Kết quả"""
@@ -380,13 +534,24 @@ class SteelCuttingGUI:
         self.tree_res.column("waste", anchor="center", width=100)
         self.tree_res.column("note", anchor="w", width=190)
 
-    def clear_all(self):
+    def clear_all(self, confirm: bool = True):
+        """Xóa trắng bảng dữ liệu kèm hộp thoại xác nhận an toàn để chống bấm nhầm"""
+        if confirm and (self.tree_demands.get_children() or self.tree_inventory.get_children()):
+            ans = messagebox.askyesno(
+                "Xác nhận xóa trắng",
+                "Bạn có chắc chắn muốn xóa toàn bộ dữ liệu đang nhập trong các bảng không?\n\n"
+                "(Thao tác này sẽ làm trống bảng dữ liệu hiện tại)"
+            )
+            if not ans:
+                return
+
         for item in self.tree_demands.get_children():
             self.tree_demands.delete(item)
         for item in self.tree_inventory.get_children():
             self.tree_inventory.delete(item)
         for item in self.tree_res.get_children():
             self.tree_res.delete(item)
+        self.frame_pending.pack_forget()
         self._reset_res_headers()
         self.lbl_kpi_total.config(text="Tổng cây phôi: --")
         self.lbl_kpi_buy.config(text="Cây mua mới: --")
@@ -396,84 +561,7 @@ class SteelCuttingGUI:
         self.btn_excel.config(state=tk.DISABLED)
         self.current_result = None
         self.lbl_status.config(text="Đã xóa trắng bảng dữ liệu.")
-
-    def _load_preset_case1(self):
-        """Nạp Bài toán 1 (Cây 12m từ ảnh 1)"""
-        self.clear_all()
-        self.entry_std_len.delete(0, tk.END)
-        self.entry_std_len.insert(0, "12000")
-        self.entry_kerf.delete(0, tk.END)
-        self.entry_kerf.insert(0, "0")
-        
-        data = [
-            (5880, 14),
-            (5910, 7),
-            (5696, 4),
-            (5548, 2),
-            (280, 12),
-            (501, 6)
-        ]
-        for l, q in data:
-            self.tree_demands.insert("", tk.END, values=(format_number(l), q))
-        self._apply_zebra(self.tree_demands)
-        self.lbl_status.config(text="Đã nạp Bài toán 1: Cắt từ cây 12.000 mm (Ảnh 1).")
-
-    def _load_preset_case_12m_4spec(self):
-        """Nạp Bài toán Cây 12m (36 cây - 4 quy cách 2460, 2352, 492, 422)"""
-        self.clear_all()
-        self.entry_std_len.delete(0, tk.END)
-        self.entry_std_len.insert(0, "12000")
-        self.entry_kerf.delete(0, tk.END)
-        self.entry_kerf.insert(0, "0")
-        
-        demands = [
-            (2460, 30),
-            (2352, 90),
-            (492, 180),
-            (422, 120)
-        ]
-        for l, q in demands:
-            self.tree_demands.insert("", tk.END, values=(format_number(l), q))
-            
-        self._apply_zebra(self.tree_demands)
-        self.lbl_status.config(text="Đã nạp Bài toán Cây 12m (36 cây - 4 quy cách).")
-
-    def _load_preset_sample(self):
-        """Nạp dữ liệu bảng cắt xưởng mẫu (Ảnh 2)"""
-        self._load_preset_case2()
-        self.lbl_status.config(text="Đã nạp bảng dữ liệu mẫu từ xưởng cơ khí.")
-
-    def _load_preset_case2(self):
-        """Nạp Bài toán 2 (Phôi tồn xưởng + mua cây 6m từ ảnh 2)"""
-        self.clear_all()
-        self.entry_std_len.delete(0, tk.END)
-        self.entry_std_len.insert(0, "6000")
-        self.entry_kerf.delete(0, tk.END)
-        self.entry_kerf.insert(0, "0")
-        
-        demands = [
-            (2460, 30),
-            (2352, 90),
-            (492, 180),
-            (422, 120)
-        ]
-        for l, q in demands:
-            self.tree_demands.insert("", tk.END, values=(format_number(l), q))
-            
-        inventory = [
-            (6250, 10),
-            (4940, 15),
-            (5810, 11),
-            (7090, 15),
-            (2360, 1),
-            (1520, 1)
-        ]
-        for l, q in inventory:
-            self.tree_inventory.insert("", tk.END, values=(format_number(l), q))
-            
-        self._apply_zebra(self.tree_demands)
-        self._apply_zebra(self.tree_inventory)
-        self.lbl_status.config(text="Đã nạp Bài toán 2: Phôi tồn xưởng + Mua cây 6.000 mm (Ảnh 2).")
+        self._save_current_session()
 
     def import_file(self):
         filepath = filedialog.askopenfilename(
@@ -489,9 +577,10 @@ class SteelCuttingGUI:
             return
         try:
             std_L, inv, dem = read_file_data(filepath)
-            self.clear_all()
+            self.clear_all(confirm=False)
             self.entry_std_len.delete(0, tk.END)
-            self.entry_std_len.insert(0, str(std_L))
+            if std_L > 0:
+                self.entry_std_len.insert(0, str(std_L))
             
             for it_len, qty in dem.items():
                 self.tree_demands.insert("", tk.END, values=(format_number(it_len), qty))
@@ -501,8 +590,15 @@ class SteelCuttingGUI:
                 
             self._apply_zebra(self.tree_demands)
             self._apply_zebra(self.tree_inventory)
+            self.frame_pending.pack_forget()
             self.lbl_status.config(text=f"Đã nạp dữ liệu từ: {os.path.basename(filepath)}")
-            messagebox.showinfo("Thành công", f"Đã nạp thành công từ file {os.path.basename(filepath)}:\n- {len(dem)} loại chi tiết cần cắt ({sum(dem.values())} đoạn)\n- {len(inv)} loại phôi tồn ({sum(i['qty'] for i in inv)} cây)!")
+            self._save_current_session()
+            messagebox.showinfo(
+                "Thành công",
+                f"Đã nạp thành công từ file {os.path.basename(filepath)}:\n"
+                f"- {len(dem)} loại chi tiết cần cắt ({sum(dem.values())} đoạn)\n"
+                f"- {len(inv)} loại phôi tồn ({sum(i['qty'] for i in inv)} cây)!"
+            )
         except Exception as e:
             messagebox.showerror("Lỗi đọc file", f"Không thể đọc file:\n{e}")
 
@@ -515,7 +611,7 @@ class SteelCuttingGUI:
         if not filepath:
             return
         try:
-            std_L = self.entry_std_len.get().strip() or "12000"
+            std_L = self.entry_std_len.get().strip() or ""
             lines = [
                 "# BANG DU LIEU CAT THEP 1D",
                 "LOAI,CHIEU_DAI,SO_LUONG",
@@ -523,12 +619,12 @@ class SteelCuttingGUI:
             ]
             for child in self.tree_demands.get_children():
                 vals = self.tree_demands.item(child)["values"]
-                raw_len = str(vals[0]).replace(".", "")
+                raw_len = str(vals[0]).replace(".", "").replace(",", "")
                 lines.append(f"CAN_CAT,{raw_len},{vals[1]}")
                 
             for child in self.tree_inventory.get_children():
                 vals = self.tree_inventory.item(child)["values"]
-                raw_len = str(vals[0]).replace(".", "")
+                raw_len = str(vals[0]).replace(".", "").replace(",", "")
                 lines.append(f"PHOI_TON,{raw_len},{vals[1]}")
                 
             with open(filepath, "w", encoding="utf-8-sig") as f:
@@ -542,7 +638,7 @@ class SteelCuttingGUI:
         demands = {}
         for child in self.tree_demands.get_children():
             vals = self.tree_demands.item(child)["values"]
-            raw_len = int(str(vals[0]).replace(".", ""))
+            raw_len = int(str(vals[0]).replace(".", "").replace(",", ""))
             qty = int(vals[1])
             demands[raw_len] = demands.get(raw_len, 0) + qty
             
@@ -550,24 +646,40 @@ class SteelCuttingGUI:
             messagebox.showwarning("Cảnh báo", "Vui lòng nhập ít nhất 1 quy cách cần cắt!")
             return
             
-        try:
-            std_L = int(self.entry_std_len.get().strip())
-        except ValueError:
-            messagebox.showwarning("Lỗi", "Chiều dài cây chuẩn phải là số nguyên dương!")
-            return
+        inventory = []
+        for child in self.tree_inventory.get_children():
+            vals = self.tree_inventory.item(child)["values"]
+            raw_len = int(str(vals[0]).replace(".", "").replace(",", ""))
+            qty = int(vals[1])
+            inventory.append({"length": raw_len, "qty": qty})
+
+        raw_std = self.entry_std_len.get().strip().replace(".", "").replace(",", "")
+        if not raw_std or raw_std == "0":
+            std_L = 0
+        else:
+            try:
+                std_L = int(raw_std)
+                if std_L < 0:
+                    raise ValueError
+            except ValueError:
+                messagebox.showwarning("Lỗi", "Chiều dài cây chuẩn mua mới phải là số nguyên dương hoặc để trống (nếu chỉ xả tồn kho)!")
+                return
             
+        if std_L == 0 and not inventory:
+            messagebox.showwarning(
+                "Cảnh báo",
+                "Bạn đang để trống chiều dài cây mua mới, nhưng bảng Phôi tồn kho cũng không có cây nào!\n\n"
+                "Vui lòng nhập chiều dài cây chuẩn mua mới (ví dụ 6000 hoặc 12000) HOẶC thêm phôi tồn kho."
+            )
+            return
+
         try:
             kerf = int(self.entry_kerf.get().strip() or "0")
         except ValueError:
             kerf = 0
-            
-        inventory = []
-        for child in self.tree_inventory.get_children():
-            vals = self.tree_inventory.item(child)["values"]
-            raw_len = int(str(vals[0]).replace(".", ""))
-            qty = int(vals[1])
-            inventory.append({"length": raw_len, "qty": qty})
-            
+
+        self._save_current_session()
+
         # Cập nhật ngay lập tức tiêu đề cột Bảng 3 theo đúng các quy cách hiện có trong Bảng 1
         current_items = sorted(demands.keys(), reverse=True)
         cols = ["stock", "qty"] + [f"it_{it}" for it in current_items] + ["total_cut", "waste", "note"]
@@ -590,9 +702,13 @@ class SteelCuttingGUI:
         # Xóa các dòng kết quả cũ
         for item in self.tree_res.get_children():
             self.tree_res.delete(item)
+        self.frame_pending.pack_forget()
 
         self.btn_solve.config(state=tk.DISABLED, text="⏳ ĐANG TÍNH TOÁN...")
-        self.lbl_status.config(text="Google OR-Tools CP-SAT đang giải bài toán tối ưu toàn cục...")
+        if std_L == 0:
+            self.lbl_status.config(text="Đang tối ưu ghép triệt để phôi tồn kho (Giai đoạn 1)...")
+        else:
+            self.lbl_status.config(text="Google OR-Tools CP-SAT đang giải bài toán tối ưu toàn cục...")
         
         def run_thread():
             try:
@@ -618,14 +734,36 @@ class SteelCuttingGUI:
         self.current_result = result
         self.btn_html.config(state=tk.NORMAL)
         self.btn_excel.config(state=tk.NORMAL)
-        self.lbl_status.config(text="Đã tìm thấy phương án tối ưu toàn cục (Global Optimum)!")
-        
-        # Cập nhật KPI
-        self.lbl_kpi_total.config(text=f"Tổng cây phôi: {result['total_bars_used']} cây")
-        self.lbl_kpi_buy.config(text=f"Cây mua mới: {result['standard_bars_needed']} cây")
-        self.lbl_kpi_remnant.config(text=f"Đoạn thừa cây cuối (Decal): {format_number(result['max_remnant_length'])} mm")
-        scrap_w = result.get('total_scrap_waste', result['total_waste'])
-        self.lbl_kpi_waste.config(text=f"Phế liệu vụn: {format_number(scrap_w)} mm")
+
+        is_inv_only = result.get("is_inventory_only", False)
+        if is_inv_only:
+            self.lbl_status.config(text="Đã hoàn thành tối ưu ghép hết phôi tồn kho (Giai đoạn 1)!")
+            self.lbl_kpi_total.config(text=f"Phôi tồn đã dùng: {result['total_bars_used']} cây")
+            self.lbl_kpi_buy.config(text="Cây mua mới: 0 cây (Chỉ xả kho)")
+            self.lbl_kpi_remnant.config(text=f"Đoạn thừa tận dụng: {format_number(result['max_remnant_length'])} mm")
+            scrap_w = result.get('total_scrap_waste', result['total_waste'])
+            self.lbl_kpi_waste.config(text=f"Phế liệu vụn: {format_number(scrap_w)} mm")
+
+            # Xử lý phần còn thiếu
+            rem = result.get("remaining_demands", {})
+            missing = {k: v for k, v in rem.items() if v > 0}
+            if missing:
+                missing_str = ", ".join(f"{format_number(k)}mm: {v} đoạn" for k, v in sorted(missing.items(), reverse=True))
+                self.lbl_pending.config(
+                    text=f"⚠️ Còn thiếu (để cắt lần 2): {missing_str} | Tiến độ hoàn thành: {result.get('completion_rate', 0):.1f}%"
+                )
+                self.frame_pending.pack(fill=tk.X, pady=4, before=self.res_tree_container)
+            else:
+                self.frame_pending.pack_forget()
+                self.lbl_status.config(text="Tuyệt vời! Kho phôi lẻ đã cắt đủ 100% số lượng cần cắt, không cần mua mới!")
+        else:
+            self.frame_pending.pack_forget()
+            self.lbl_status.config(text="Đã tìm thấy phương án tối ưu toàn cục (Global Optimum)!")
+            self.lbl_kpi_total.config(text=f"Tổng cây phôi: {result['total_bars_used']} cây")
+            self.lbl_kpi_buy.config(text=f"Cây mua mới: {result['standard_bars_needed']} cây")
+            self.lbl_kpi_remnant.config(text=f"Đoạn thừa cây cuối (Decal): {format_number(result['max_remnant_length'])} mm")
+            scrap_w = result.get('total_scrap_waste', result['total_waste'])
+            self.lbl_kpi_waste.config(text=f"Phế liệu vụn: {format_number(scrap_w)} mm")
         
         # Cập nhật Treeview Kết quả
         items = result["items"]
@@ -660,13 +798,16 @@ class SteelCuttingGUI:
             vals.append(format_number(p.total_cut_length))
             vals.append(format_number(p.waste))
             
-            note = "Phôi tồn"
             tag = "even" if idx % 2 == 0 else "odd"
             if p.is_remnant_bar:
                 note = f"★ CÂY CUỐI (Decal {format_number(p.waste)}mm)"
                 tag = "remnant"
+            elif p.waste == 0 and len(p.item_counts) == 1 and list(p.item_counts.keys())[0] == p.stock_length:
+                note = "Phôi tồn (Khớp 1-1 nguyên cây)"
             elif p.is_purchased:
                 note = "Mua mới"
+            else:
+                note = "Phôi tồn"
             vals.append(note)
             
             self.tree_res.insert("", tk.END, values=vals, tags=(tag,))
@@ -720,11 +861,14 @@ class SteelCuttingGUI:
     def show_help(self):
         msg = (
             "HƯỚNG DẪN SỬ DỤNG:\n\n"
-            "1. Nhập danh sách các đoạn cần cắt (Chiều dài & Số lượng).\n"
+            "1. Nhập danh sách các đoạn cần cắt tại Bảng 1 (Chiều dài & Số lượng).\n"
             "2. Nhập chiều dài cây chuẩn mua mới (mặc định 12.000 mm hoặc 6.000 mm).\n"
-            "3. Nếu xưởng có các cây phôi lẻ cần tận dụng, nhập vào bảng phôi tồn kho.\n"
-            "4. Bấm 'Bắt đầu tính toán tối ưu hóa' (hoặc nhấn phím F5).\n"
-            "5. Kết quả bảng cắt sẽ hiển thị trên lưới và có thể mở báo cáo đồ họa SVG."
+            "   • Nếu muốn ưu tiên xả sạch phôi tồn kho trước: Bạn có thể ĐỂ TRỐNG ô cây chuẩn mua mới!\n"
+            "3. Nếu xưởng có các cây phôi lẻ cần tận dụng, nhập vào Bảng 2 (Phôi tồn kho).\n"
+            "4. Bấm 'BẮT ĐẦU TÍNH TOÁN TỐI ƯU HÓA' (hoặc nhấn phím F5).\n"
+            "5. Kết quả bảng cắt sẽ hiển thị trên lưới Bảng 3:\n"
+            "   • Nếu chỉ ghép tồn kho, phần còn thiếu sẽ hiển thị rõ cùng nút 1-click chuyển sang Bảng 1 để cắt tiếp đợt 2 bằng cây mua mới.\n"
+            "6. Ứng dụng tự động lưu lại toàn bộ dữ liệu đang làm dở và khôi phục nguyên vẹn khi bạn mở lại!"
         )
         messagebox.showinfo("Hướng dẫn", msg)
 
@@ -733,7 +877,7 @@ class SteelCuttingGUI:
             "Giới thiệu",
             "Phần mềm Tối Ưu Hóa Cắt Thép 1D (Windows)\n"
             "Engine: Google OR-Tools CP-SAT Solver\n"
-            "Tối ưu đa mục tiêu: Min cây mua mới -> Max đoạn thừa cây cuối."
+            "Tối ưu đa mục tiêu: Min cây mua mới -> Max đoạn thừa cây cuối -> Ưu tiên phế liệu gần 0."
         )
 
 

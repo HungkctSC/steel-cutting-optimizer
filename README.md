@@ -1,16 +1,22 @@
-# ỨNG DỤNG TỐI ƯU HÓA CẮT THÉP 1D (STEEL CUTTING OPTIMIZER)
-
-Phần mềm giải bài toán **1D Cutting Stock Problem (1D-CSP)** và **Multiple Stock Size Cutting Stock Problem (MSSCSP)** kết hợp dồn phế liệu vào cây cuối cùng (Remnant Decal Optimization) phát triển bằng **Google OR-Tools CP-SAT**.
+<p align="center">
+  <img src="app_logo_preview.png" width="140" alt="Steel Cutting Optimizer Logo" />
+  <h1 align="center">ỨNG DỤNG TỐI ƯU HÓA CẮT THÉP 1D (STEEL CUTTING OPTIMIZER)</h1>
+  <p align="center"><b>Giải pháp tối ưu hóa 1D-CSP & MSSCSP công nghiệp: Khớp 1-1 bảo tồn phôi, tối đa xả kho và gom Decal thu hồi cây cuối bằng Google OR-Tools CP-SAT</b></p>
+</p>
 
 ---
 
 ## 1. TÍNH NĂNG NỔI BẬT
 
 1. **Bộ giải toán học mạnh mẽ (Google OR-Tools CP-SAT):**
-   * Tối ưu đa mục tiêu: Tối thiểu số cây mua mới $\to$ Tận dụng tối đa phôi tồn kho $\to$ Tối đa hóa đoạn thừa cây cuối cùng (Decal thu hồi tái sử dụng) $\to$ Tối thiểu phế liệu vụn.
+   * **Khớp trực tiếp 1-1 (Exact Match Pre-assignment):** Tự động nhận diện phôi tồn có kích thước trùng khít với chi tiết cần cắt để bảo toàn nguyên cây, 0 phế liệu, không tốn nhát cắt.
+   * **Tối ưu đa mục tiêu:** Tối thiểu số cây mua mới $\to$ Tận dụng tối đa phôi tồn kho $\to$ Ép phế liệu vụn về sát 0 $\to$ Gom đoạn thừa vào cây cuối cùng (**Decal thu hồi tái sử dụng**).
+   * **Chế độ ghép phôi tồn kho (Giai đoạn 1):** Cho phép để trống cây mua mới để ưu tiên xả sạch phôi lẻ tại xưởng, kèm nút 1-click chuyển danh sách còn thiếu sang Bảng 1 để cắt đợt 2.
    * Xử lý cực nhanh (dưới 1 giây) cho hàng nghìn đến hàng triệu đoạn thép.
 
-2. **Giao diện Windows trực quan (SteelCuttingGUI):**
+2. **Giao diện Windows chuyên nghiệp (SteelCuttingGUI):**
+   * **Biểu tượng nhận diện đặc trưng (The Optimized I-Beam):** Tích hợp Icon đa tầng Windows (`.ico`) trên thanh tiêu đề, Taskbar và nhúng vào file `.exe`.
+   * **Tự động lưu phiên làm việc (Session Persistence):** Tự động lưu và khôi phục dữ liệu đang nhập dở khi mở lại ứng dụng.
    * Giao diện đồ họa chuẩn Windows với bảng tính đường kẻ sắc nét, phân màu xen kẽ tương phản cao (High-Contrast Zebra Striping).
    * **Điều hướng bàn phím siêu tốc:** Gõ Dài $\to$ Enter $\to$ Gõ Số lượng $\to$ Enter $\to$ Tự thêm dòng và lặp lại ngay lập tức (Hỗ trợ hoàn hảo bàn phím số Numpad).
    * **Bảo vệ phiên duy nhất (Single Instance):** Chống mở trùng lặp tiến trình, tự động kích hoạt cửa sổ đang làm việc lên màn hình.

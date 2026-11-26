@@ -5,7 +5,10 @@ Desktop.ini
 $RECYCLE.BIN/
 ~$*
 *.tmp
-*So_Do_Cat_Thep[1-9]*.xlsx
+*.xlsx
+*.xls
+report_gui_result.html
+session_state.json
 
 # Python cache & virtualenv
 __pycache__/
