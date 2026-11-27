@@ -594,7 +594,8 @@ def export_to_excel(result: dict, filepath: str):
 
     for j, it in enumerate(items):
         col_idx = 3 + j
-        cell_it = ws_table.cell(row=5, column=col_idx, value=format_number(it))
+        cell_it = ws_table.cell(row=5, column=col_idx, value=int(it))
+        cell_it.number_format = '#,##0'
         cell_it.font = font_header; cell_it.fill = fill_header_items; cell_it.alignment = align_center
 
     col_tot_cut = 3 + n_items
@@ -618,6 +619,7 @@ def export_to_excel(result: dict, filepath: str):
             ws_table.cell(row=r, column=col).border = border_cell
 
     # 4. Các hàng dữ liệu (Data Rows)
+    start_data_row = 6
     current_row = 6
     total_qty = 0
     total_cut_each = {it: 0 for it in items}
@@ -632,8 +634,10 @@ def export_to_excel(result: dict, filepath: str):
         row_fill = fill_remnant if p.is_remnant_bar else (fill_even if idx % 2 == 0 else fill_odd)
         row_font = font_remnant if p.is_remnant_bar else font_data
 
-        c1 = ws_table.cell(row=current_row, column=1, value=format_number(p.stock_length))
-        c2 = ws_table.cell(row=current_row, column=2, value=p.qty)
+        c1 = ws_table.cell(row=current_row, column=1, value=int(p.stock_length))
+        c1.number_format = '#,##0'
+        c2 = ws_table.cell(row=current_row, column=2, value=int(p.qty))
+        c2.number_format = '#,##0'
         c1.alignment = align_center; c1.font = font_bold; c1.fill = row_fill; c1.border = border_cell
         c2.alignment = align_center; c2.font = font_bold; c2.fill = row_fill; c2.border = border_cell
 
@@ -641,11 +645,18 @@ def export_to_excel(result: dict, filepath: str):
             col_idx = 3 + j
             cnt = p.item_counts.get(it, 0)
             total_cut_each[it] += cnt * p.qty
-            cell_c = ws_table.cell(row=current_row, column=col_idx, value=cnt if cnt > 0 else "")
+            cell_c = ws_table.cell(row=current_row, column=col_idx)
+            if cnt > 0:
+                cell_c.value = int(cnt)
+                cell_c.number_format = '#,##0'
+            else:
+                cell_c.value = None
             cell_c.alignment = align_center; cell_c.font = row_font; cell_c.fill = row_fill; cell_c.border = border_cell
 
-        c_len_val = ws_table.cell(row=current_row, column=col_tot_cut, value=format_number(p.total_cut_length))
-        c_wst_val = ws_table.cell(row=current_row, column=col_waste, value=format_number(p.waste))
+        c_len_val = ws_table.cell(row=current_row, column=col_tot_cut, value=int(p.total_cut_length))
+        c_len_val.number_format = '#,##0'
+        c_wst_val = ws_table.cell(row=current_row, column=col_waste, value=int(p.waste))
+        c_wst_val.number_format = '#,##0'
         c_len_val.alignment = align_center; c_len_val.font = row_font; c_len_val.fill = row_fill; c_len_val.border = border_cell
         c_wst_val.alignment = align_center; c_wst_val.font = font_bold; c_wst_val.fill = row_fill; c_wst_val.border = border_cell
 
@@ -660,20 +671,48 @@ def export_to_excel(result: dict, filepath: str):
 
         current_row += 1
 
-    # 5. Hàng tổng kết (Summary Row)
-    ws_table.cell(row=current_row, column=1, value="Tổng SL").font = font_bold
-    ws_table.cell(row=current_row, column=1).fill = fill_summary; ws_table.cell(row=current_row, column=1).alignment = align_center; ws_table.cell(row=current_row, column=1).border = border_summary
+    end_data_row = current_row - 1
 
-    ws_table.cell(row=current_row, column=2, value=total_qty).font = font_bold
-    ws_table.cell(row=current_row, column=2).fill = fill_summary; ws_table.cell(row=current_row, column=2).alignment = align_center; ws_table.cell(row=current_row, column=2).border = border_summary
+    # 5. Hàng tổng kết (Summary Row)
+    c_sum_lbl = ws_table.cell(row=current_row, column=1, value="Tổng SL")
+    c_sum_lbl.font = font_bold; c_sum_lbl.fill = fill_summary; c_sum_lbl.alignment = align_center; c_sum_lbl.border = border_summary
+
+    c_sum_qty = ws_table.cell(row=current_row, column=2)
+    if end_data_row >= start_data_row:
+        c_sum_qty.value = f"=SUM(B{start_data_row}:B{end_data_row})"
+    else:
+        c_sum_qty.value = 0
+    c_sum_qty.number_format = '#,##0'
+    c_sum_qty.font = font_bold; c_sum_qty.fill = fill_summary; c_sum_qty.alignment = align_center; c_sum_qty.border = border_summary
 
     for j, it in enumerate(items):
         col_idx = 3 + j
-        cell_sum = ws_table.cell(row=current_row, column=col_idx, value=total_cut_each[it])
+        col_letter = get_column_letter(col_idx)
+        cell_sum = ws_table.cell(row=current_row, column=col_idx)
+        if end_data_row >= start_data_row:
+            cell_sum.value = f"=SUMPRODUCT($B${start_data_row}:$B${end_data_row}, {col_letter}{start_data_row}:{col_letter}{end_data_row})"
+        else:
+            cell_sum.value = 0
+        cell_sum.number_format = '#,##0'
         cell_sum.font = font_bold; cell_sum.fill = fill_summary; cell_sum.alignment = align_center; cell_sum.border = border_summary
 
-    c_sum_len = ws_table.cell(row=current_row, column=col_tot_cut, value=format_number(total_cut_len))
-    c_sum_wst = ws_table.cell(row=current_row, column=col_waste, value=format_number(total_waste))
+    col_tot_cut_letter = get_column_letter(col_tot_cut)
+    col_waste_letter = get_column_letter(col_waste)
+
+    c_sum_len = ws_table.cell(row=current_row, column=col_tot_cut)
+    if end_data_row >= start_data_row:
+        c_sum_len.value = f"=SUMPRODUCT($B${start_data_row}:$B${end_data_row}, {col_tot_cut_letter}{start_data_row}:{col_tot_cut_letter}{end_data_row})"
+    else:
+        c_sum_len.value = 0
+    c_sum_len.number_format = '#,##0'
+
+    c_sum_wst = ws_table.cell(row=current_row, column=col_waste)
+    if end_data_row >= start_data_row:
+        c_sum_wst.value = f"=SUMPRODUCT($B${start_data_row}:$B${end_data_row}, {col_waste_letter}{start_data_row}:{col_waste_letter}{end_data_row})"
+    else:
+        c_sum_wst.value = 0
+    c_sum_wst.number_format = '#,##0'
+
     c_sum_nt = ws_table.cell(row=current_row, column=col_note, value="")
 
     for c_item in (c_sum_len, c_sum_wst, c_sum_nt):
@@ -686,8 +725,14 @@ def export_to_excel(result: dict, filepath: str):
         for cell in col:
             if cell.row in (1, 2):
                 continue
-            val_str = str(cell.value or "")
-            max_len = max(max_len, len(val_str))
+            val = cell.value
+            if val is not None:
+                val_str = str(val)
+                if val_str.startswith("="):
+                    val_str = "123,456"
+                elif isinstance(val, (int, float)):
+                    val_str = f"{int(val):,}"
+                max_len = max(max_len, len(val_str))
         ws_table.column_dimensions[col_letter].width = max(max_len + 4, 12)
 
     # ==============================================================
