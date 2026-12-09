@@ -821,13 +821,134 @@ def export_to_excel(result: dict, filepath: str):
     print(f"\n[XUẤT FILE EXCEL THÀNH CÔNG (2 SHEETS + DIAGRAMS)]: {filepath}")
 
 
+def _normalize_text(val) -> str:
+    """Chuẩn hóa chuỗi: bỏ dấu tiếng Việt, viết thường, gọn khoảng trắng để dò tiêu đề cột."""
+    import unicodedata
+    if val is None:
+        return ""
+    s = str(val).strip().lower()
+    s = s.replace("đ", "d")
+    s = unicodedata.normalize("NFKD", s)
+    s = "".join(ch for ch in s if not unicodedata.combining(ch))
+    return " ".join(s.split())
+
+
+def _parse_int_cell(val) -> int | None:
+    """Chuyển giá trị ô (số hoặc chuỗi có dấu phân cách) thành số nguyên dương; bỏ qua công thức Excel."""
+    if val is None:
+        return None
+    if isinstance(val, bool):
+        return None
+    if isinstance(val, (int, float)):
+        num = int(round(val))
+        return num if num > 0 else None
+    s = str(val).strip()
+    if not s or s.startswith("="):
+        return None
+    cleaned = s.replace(",", "").replace(".", "").replace(" ", "")
+    if not cleaned.isdigit():
+        return None
+    num = int(cleaned)
+    return num if num > 0 else None
+
+
+def _is_summary_row(row) -> bool:
+    """Kiểm tra dòng tổng cộng (TONG CONG, TOTAL, ...) hoặc dòng chứa công thức tổng."""
+    for cell in row:
+        norm = _normalize_text(cell)
+        if norm in ("tong cong", "tong", "total", "grand total", "cong"):
+            return True
+    return False
+
+
+def _parse_tabular_rows(rows):
+    """
+    Phân tích dữ liệu dạng bảng từ Excel hoặc CSV.
+    Hỗ trợ tự động cả 2 chuẩn:
+    1) Chuẩn Tag nội bộ: CAY_CHUAN, CAN_CAT, PHOI_TON ở cột A.
+    2) Chuẩn Bảng thống kê thực tế (nhận diện tự động cột Chiều Dài & Số Lượng, VD cột C-D).
+    Trả về: (standard_bar_length | None, inventory_stocks, demands)
+    """
+    standard_bar_length = None
+    inventory_stocks = []
+    demands = {}
+
+    header_len_idx = None
+    header_qty_idx = None
+
+    for row in rows:
+        if not row or not any(str(c).strip() for c in row if c is not None):
+            continue
+        if _is_summary_row(row):
+            continue
+
+        col0 = str(row[0]).strip().upper() if row[0] is not None else ""
+        col1 = row[1] if len(row) > 1 else None
+        col2 = row[2] if len(row) > 2 else None
+
+        # 1. Kiểm tra chuẩn Tag nội bộ (CAY_CHUAN, CAN_CAT, PHOI_TON)
+        if "CAY_CHUAN" in col0 or "CHUAN" in col0:
+            parsed = _parse_int_cell(col1)
+            if parsed is not None:
+                standard_bar_length = parsed
+            continue
+        if "CAN_CAT" in col0 or col0 == "CAT":
+            length = _parse_int_cell(col1)
+            qty = _parse_int_cell(col2)
+            if length is not None:
+                demands[length] = demands.get(length, 0) + (qty if qty is not None else 1)
+            continue
+        if "PHOI_TON" in col0 or "PHOI" in col0 or col0 == "TON":
+            length = _parse_int_cell(col1)
+            qty = _parse_int_cell(col2)
+            if length is not None:
+                inventory_stocks.append({"length": length, "qty": qty if qty is not None else 1})
+            continue
+
+        # Bỏ qua dòng tiêu đề chuẩn Tag cũ (LOAI, CHIEU_DAI, SO_LUONG)
+        if col0 in ("LOAI", "LOẠI", "TAG", "TYPE"):
+            continue
+
+        # 2. Dò dòng tiêu đề của bảng thống kê thực tế (VD: STT | Be Rong | Chieu Dai 1 Thanh (mm) | So Luong (Thanh) | Tong...)
+        if header_len_idx is None or header_qty_idx is None:
+            found_len = None
+            found_qty = None
+            for idx, cell in enumerate(row):
+                h = _normalize_text(cell)
+                if not h:
+                    continue
+                if found_len is None and ("chieu dai" in h or h in ("dai", "dai (mm)", "length", "l (mm)", "l(mm)")) and "tong" not in h:
+                    found_len = idx
+                elif found_qty is None and ("so luong" in h or "so thanh" in h or h in ("sl", "qty", "quantity")):
+                    found_qty = idx
+            if found_len is not None and found_qty is not None:
+                header_len_idx = found_len
+                header_qty_idx = found_qty
+                continue
+
+        # 3. Đọc dữ liệu theo cặp cột tiêu đề đã nhận diện (VD: Cột C = index 2, Cột D = index 3)
+        if header_len_idx is not None and header_qty_idx is not None:
+            if len(row) > max(header_len_idx, header_qty_idx):
+                length = _parse_int_cell(row[header_len_idx])
+                qty = _parse_int_cell(row[header_qty_idx])
+                if length is not None and qty is not None:
+                    demands[length] = demands.get(length, 0) + qty
+            continue
+
+        # 4. Dự phòng: bảng 2 cột đơn giản [Dài, Số lượng] ở cột A-B (không có tiêu đề)
+        if len(row) == 2 or (len(row) >= 2 and all(c is None or not str(c).strip() for c in row[2:])):
+            length = _parse_int_cell(row[0])
+            qty = _parse_int_cell(row[1]) if len(row) > 1 else None
+            if length is not None:
+                demands[length] = demands.get(length, 0) + (qty if qty is not None else 1)
+
+    return standard_bar_length, inventory_stocks, demands
+
+
 def read_excel_data(filepath: str):
     """
     Đọc dữ liệu trực tiếp từ file Microsoft Excel (.xlsx, .xlsm).
-    Hỗ trợ chuẩn 3 cột y hệt ảnh người dùng:
-    Cột A: LOAI (CAY_CHUAN, CAN_CAT, PHOI_TON)
-    Cột B: Dài (mm)
-    Cột C: Số lượng
+    Hỗ trợ cả chuẩn 3 cột (LOAI, Dài, Số lượng) lẫn bảng thống kê có cột Chiều Dài & Số Lượng (VD cột C-D).
     """
     import openpyxl
     if not os.path.exists(filepath):
@@ -835,56 +956,11 @@ def read_excel_data(filepath: str):
 
     wb = openpyxl.load_workbook(filepath, data_only=True)
     ws = wb.active
+    rows = [list(row) for row in ws.iter_rows(values_only=True)]
 
-    standard_bar_length = 12000
-    inventory_stocks = []
-    demands = {}
-
-    for row in ws.iter_rows(values_only=True):
-        if not row or not any(row):
-            continue
-
-        col0 = str(row[0]).strip().upper() if row[0] is not None else ""
-        col1 = row[1] if len(row) > 1 else None
-        col2 = row[2] if len(row) > 2 else None
-
-        # Bỏ qua dòng tiêu đề nếu có
-        if col0 in ("LOAI", "LOẠI", "TAG", "TYPE") or str(col1).strip().lower() in ("dài", "dai", "length", "chieu_dai"):
-            continue
-
-        # CAY_CHUAN
-        if "CAY_CHUAN" in col0 or "CHUAN" in col0:
-            try:
-                standard_bar_length = int(float(str(col1).replace(",", "").replace(".", "").strip()))
-            except Exception:
-                pass
-        # CAN_CAT
-        elif "CAN_CAT" in col0 or "CAT" in col0:
-            try:
-                length = int(float(str(col1).replace(",", "").replace(".", "").strip()))
-                qty = int(float(str(col2).replace(",", "").replace(".", "").strip())) if col2 is not None and str(col2).strip() else 1
-                demands[length] = demands.get(length, 0) + qty
-            except Exception:
-                pass
-        # PHOI_TON
-        elif "PHOI_TON" in col0 or "TON" in col0 or "PHOI" in col0:
-            try:
-                length = int(float(str(col1).replace(",", "").replace(".", "").strip()))
-                qty = int(float(str(col2).replace(",", "").replace(".", "").strip())) if col2 is not None and str(col2).strip() else 1
-                inventory_stocks.append({"length": length, "qty": qty})
-            except Exception:
-                pass
-        else:
-            # Dự phòng: người dùng nhập trực tiếp 2 cột [Dài, Số lượng] ở Col A và Col B
-            try:
-                length = int(float(str(row[0]).replace(",", "").replace(".", "").strip()))
-                qty = int(float(str(row[1]).replace(",", "").replace(".", "").strip())) if len(row) > 1 and row[1] is not None else 1
-                demands[length] = demands.get(length, 0) + qty
-            except Exception:
-                pass
-
+    standard_bar_length, inventory_stocks, demands = _parse_tabular_rows(rows)
     if not demands:
-        raise ValueError("Không tìm thấy dữ liệu đoạn cần cắt (CAN_CAT) trong file Excel!")
+        raise ValueError("Không tìm thấy dữ liệu đoạn cần cắt trong file Excel!")
 
     return standard_bar_length, inventory_stocks, demands
 
@@ -899,15 +975,13 @@ def read_file_data(filepath: str):
 
 def read_csv_data(filepath: str):
     """
-    Đọc dữ liệu từ file CSV (hỗ trợ định dạng mở bằng Excel: dấu phẩy hoặc chấm phẩy).
-    Trả về: (standard_bar_length, inventory_stocks, demands)
+    Đọc dữ liệu từ file CSV (hỗ trợ cả 'sep=,' của Excel, dấu phẩy ',', chấm phẩy ';').
+    Hỗ trợ cả chuẩn Tag (CAY_CHUAN/CAN_CAT/PHOI_TON) và bảng thống kê thực tế (cột Chiều Dài - Số Lượng, VD cột C-D).
+    Trả về: (standard_bar_length | None, inventory_stocks, demands)
     """
+    import csv
     if not os.path.exists(filepath):
         raise FileNotFoundError(f"Không tìm thấy file: {filepath}")
-
-    standard_bar_length = 12000
-    inventory_stocks = []
-    demands = {}
 
     # Đọc thử với các encoding thông dụng của Excel trên Windows
     content = ""
@@ -919,32 +993,32 @@ def read_csv_data(filepath: str):
         except UnicodeDecodeError:
             continue
 
-    lines = content.strip().splitlines()
-    for line in lines:
-        line = line.strip()
-        if not line or line.startswith("#"):
+    raw_lines = content.splitlines()
+    forced_delimiter = None
+    filtered_lines = []
+    for idx, line in enumerate(raw_lines):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
             continue
-
-        # Hỗ trợ cả dấu phẩy ',' lẫn chấm phẩy ';' (tùy cài đặt Region của Windows)
-        delimiter = ";" if ";" in line else ","
-        parts = [p.strip() for p in line.split(delimiter)]
-        if len(parts) < 2:
+        # Bỏ qua dòng chỉ thị sep=, hoặc sep=; của Excel ở đầu file
+        if idx == 0 and stripped.lower().startswith("sep=") and len(stripped) >= 5:
+            forced_delimiter = stripped[4]
             continue
+        filtered_lines.append(line)
 
-        tag = parts[0].upper()
-        if tag == "CAY_CHUAN":
-            standard_bar_length = int(parts[1])
-        elif tag == "CAN_CAT":
-            length = int(parts[1])
-            qty = int(parts[2]) if len(parts) >= 3 and parts[2] else 1
-            demands[length] = demands.get(length, 0) + qty
-        elif tag == "PHOI_TON":
-            length = int(parts[1])
-            qty = int(parts[2]) if len(parts) >= 3 and parts[2] else 1
-            inventory_stocks.append({"length": length, "qty": qty})
+    if not filtered_lines:
+        raise ValueError("File CSV không có dữ liệu!")
+
+    delimiter = forced_delimiter
+    if delimiter is None:
+        sample = "\n".join(filtered_lines[:10])
+        delimiter = ";" if sample.count(";") > sample.count(",") else ","
+
+    rows = list(csv.reader(filtered_lines, delimiter=delimiter))
+    standard_bar_length, inventory_stocks, demands = _parse_tabular_rows(rows)
 
     if not demands:
-        raise ValueError("File CSV không có dữ liệu các đoạn cần cắt (CAN_CAT)!")
+        raise ValueError("File CSV không có dữ liệu các đoạn cần cắt (CAN_CAT hoặc cột Chiều Dài / Số Lượng)!")
 
     return standard_bar_length, inventory_stocks, demands
 
@@ -957,6 +1031,8 @@ def run_from_csv(csv_path: str = None):
     
     print(f"\n[*] Đang nạp dữ liệu từ file: {csv_path}")
     std_L, inv, dem = read_csv_data(csv_path)
+    if std_L is None:
+        std_L = 12000
     
     print(f" - Cây chuẩn mua mới: {std_L} mm")
     print(f" - Phôi tồn xưởng:    {len(inv)} loại ({sum(s['qty'] for s in inv)} cây)")

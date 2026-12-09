@@ -27,8 +27,8 @@ class SteelCuttingGUI:
     def __init__(self, root: tk.Tk):
         self.root = root
         self.root.title("Tối Ưu Hóa Cắt Thép 1D - Steel Cutting Optimizer")
-        self.root.geometry("1100x760")
-        self.root.minsize(950, 650)
+        self.root.geometry("1100x700")
+        self.root.minsize(900, 540)
         
         # Thiết lập biểu tượng Logo đặc trưng cho cửa sổ và Taskbar Windows
         base_dir = get_base_dir()
@@ -109,17 +109,48 @@ class SteelCuttingGUI:
         self.root.config(menu=menubar)
 
     def _create_widgets(self):
-        # Top toolbar: Đã bỏ toàn bộ các nút nạp mẫu để tránh bấm nhầm gây mất dữ liệu thực tế
+        # Top toolbar: Cố định ở cạnh trên
         toolbar = ttk.Frame(self.root, padding="6")
-        toolbar.pack(fill=tk.X)
+        toolbar.pack(side=tk.TOP, fill=tk.X)
         
         ttk.Button(toolbar, text="📁 Mở file Excel / CSV", command=self.import_file).pack(side=tk.LEFT, padx=4)
         ttk.Button(toolbar, text="💾 Lưu file CSV", command=self.export_csv).pack(side=tk.LEFT, padx=4)
         ttk.Button(toolbar, text="🗑️ Xóa trắng bảng", command=self.clear_all).pack(side=tk.LEFT, padx=4)
+
+        # Thanh nút hành động cố định ở cạnh dưới (Pack TRƯỚC main_paned để KHÔNG BAO GIỜ bị che/cắt mất khi thu nhỏ cửa sổ)
+        action_bar = ttk.Frame(self.root, padding="6 4 6 6")
+        action_bar.pack(side=tk.BOTTOM, fill=tk.X, padx=8)
+        ttk.Separator(self.root, orient=tk.HORIZONTAL).pack(side=tk.BOTTOM, fill=tk.X)
+
+        self.btn_solve = tk.Button(
+            action_bar,
+            text="⚡ BẮT ĐẦU TÍNH TOÁN TỐI ƯU HÓA (F5)",
+            font=("Segoe UI", 11, "bold"),
+            bg="#2563eb",
+            fg="#ffffff",
+            activebackground="#1d4ed8",
+            activeforeground="#ffffff",
+            relief=tk.RAISED,
+            padx=16,
+            pady=6,
+            cursor="hand2",
+            command=self.solve_optimization
+        )
+        self.btn_solve.pack(side=tk.LEFT, padx=4)
+        self.root.bind("<F5>", lambda e: self.solve_optimization())
         
-        # Main split container
+        self.btn_html = ttk.Button(action_bar, text="🌐 Báo Cáo Đồ Họa (HTML)", state=tk.DISABLED, command=self.open_html_report)
+        self.btn_html.pack(side=tk.LEFT, padx=4)
+        
+        self.btn_excel = ttk.Button(action_bar, text="📊 Xuất File Excel (.xlsx)", state=tk.DISABLED, command=self.export_excel)
+        self.btn_excel.pack(side=tk.LEFT, padx=4)
+        
+        self.lbl_status = ttk.Label(action_bar, text="Sẵn sàng.", font=("Segoe UI", 9, "italic"), foreground="#475569")
+        self.lbl_status.pack(side=tk.RIGHT, padx=8)
+        
+        # Main split container (Chiếm trọn phần không gian còn lại ở giữa)
         main_paned = ttk.PanedWindow(self.root, orient=tk.VERTICAL)
-        main_paned.pack(fill=tk.BOTH, expand=True, padx=8, pady=4)
+        main_paned.pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=8, pady=4)
         
         # --- KHUNG NHẬP LIỆU (UPPER FRAME) ---
         input_frame = ttk.Frame(main_paned, padding="4")
@@ -146,8 +177,10 @@ class SteelCuttingGUI:
         self.entry_dem_qty.bind("<Return>", lambda e: self._on_dem_qty_enter())
         self.entry_dem_qty.bind("<KP_Enter>", lambda e: self._on_dem_qty_enter())
         
-        ttk.Button(dem_input_row, text="➕ Thêm", command=self.add_demand).pack(side=tk.LEFT, padx=4)
-        ttk.Button(dem_input_row, text="❌ Xóa dòng", command=self.delete_demand, takefocus=False).pack(side=tk.LEFT, padx=2)
+        ttk.Button(dem_input_row, text="➕ Thêm", command=self.add_demand).pack(side=tk.LEFT, padx=3)
+        self.btn_update_dem = ttk.Button(dem_input_row, text="💾 Cập nhật", command=self.update_demand, state=tk.DISABLED)
+        self.btn_update_dem.pack(side=tk.LEFT, padx=3)
+        ttk.Button(dem_input_row, text="❌ Xóa dòng", command=self.delete_demand, takefocus=False).pack(side=tk.LEFT, padx=3)
         
         # Treeview demands
         dem_tree_frame = ttk.Frame(demands_box)
@@ -157,6 +190,13 @@ class SteelCuttingGUI:
         self.tree_demands.heading("qty", text="Số Lượng (đoạn)")
         self.tree_demands.column("len", anchor="center", width=140)
         self.tree_demands.column("qty", anchor="center", width=120)
+        
+        self.tree_demands.bind("<<TreeviewSelect>>", self._on_demand_selected)
+        self.tree_demands.bind("<Double-1>", self._on_demand_double_click)
+        self.tree_demands.bind("<Button-1>", self._on_dem_tree_click)
+        self.tree_demands.bind("<Escape>", self._on_demand_escape)
+        self.entry_dem_len.bind("<Escape>", self._on_demand_escape)
+        self.entry_dem_qty.bind("<Escape>", self._on_demand_escape)
         
         dem_scroll = ttk.Scrollbar(dem_tree_frame, orient=tk.VERTICAL, command=self.tree_demands.yview)
         self.tree_demands.configure(yscrollcommand=dem_scroll.set)
@@ -197,8 +237,10 @@ class SteelCuttingGUI:
         self.entry_inv_qty.bind("<Return>", lambda e: self._on_inv_qty_enter())
         self.entry_inv_qty.bind("<KP_Enter>", lambda e: self._on_inv_qty_enter())
         
-        ttk.Button(inv_input_row, text="➕ Thêm", command=self.add_inventory).pack(side=tk.LEFT, padx=4)
-        ttk.Button(inv_input_row, text="❌ Xóa dòng", command=self.delete_inventory, takefocus=False).pack(side=tk.LEFT, padx=2)
+        ttk.Button(inv_input_row, text="➕ Thêm", command=self.add_inventory).pack(side=tk.LEFT, padx=3)
+        self.btn_update_inv = ttk.Button(inv_input_row, text="💾 Cập nhật", command=self.update_inventory, state=tk.DISABLED)
+        self.btn_update_inv.pack(side=tk.LEFT, padx=3)
+        ttk.Button(inv_input_row, text="❌ Xóa dòng", command=self.delete_inventory, takefocus=False).pack(side=tk.LEFT, padx=3)
         
         # Treeview inventory
         inv_tree_frame = ttk.Frame(stock_box)
@@ -209,39 +251,17 @@ class SteelCuttingGUI:
         self.tree_inventory.column("len", anchor="center", width=140)
         self.tree_inventory.column("qty", anchor="center", width=120)
         
+        self.tree_inventory.bind("<<TreeviewSelect>>", self._on_inventory_selected)
+        self.tree_inventory.bind("<Double-1>", self._on_inventory_double_click)
+        self.tree_inventory.bind("<Button-1>", self._on_inv_tree_click)
+        self.tree_inventory.bind("<Escape>", self._on_inventory_escape)
+        self.entry_inv_len.bind("<Escape>", self._on_inventory_escape)
+        self.entry_inv_qty.bind("<Escape>", self._on_inventory_escape)
+        
         inv_scroll = ttk.Scrollbar(inv_tree_frame, orient=tk.VERTICAL, command=self.tree_inventory.yview)
         self.tree_inventory.configure(yscrollcommand=inv_scroll.set)
         self.tree_inventory.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         inv_scroll.pack(side=tk.RIGHT, fill=tk.Y)
-        
-        # NÚT BẤM TÍNH TOÁN
-        action_bar = ttk.Frame(self.root, padding="4")
-        action_bar.pack(fill=tk.X, padx=8)
-        self.btn_solve = tk.Button(
-            action_bar,
-            text="⚡ BẮT ĐẦU TÍNH TOÁN TỐI ƯU HÓA (F5)",
-            font=("Segoe UI", 11, "bold"),
-            bg="#2563eb",
-            fg="#ffffff",
-            activebackground="#1d4ed8",
-            activeforeground="#ffffff",
-            relief=tk.RAISED,
-            padx=16,
-            pady=6,
-            cursor="hand2",
-            command=self.solve_optimization
-        )
-        self.btn_solve.pack(side=tk.LEFT, padx=4)
-        self.root.bind("<F5>", lambda e: self.solve_optimization())
-        
-        self.btn_html = ttk.Button(action_bar, text="🌐 Báo Cáo Đồ Họa (HTML)", state=tk.DISABLED, command=self.open_html_report)
-        self.btn_html.pack(side=tk.LEFT, padx=4)
-        
-        self.btn_excel = ttk.Button(action_bar, text="📊 Xuất File Excel (.xlsx)", state=tk.DISABLED, command=self.export_excel)
-        self.btn_excel.pack(side=tk.LEFT, padx=4)
-        
-        self.lbl_status = ttk.Label(action_bar, text="Sẵn sàng.", font=("Segoe UI", 9, "italic"), foreground="#475569")
-        self.lbl_status.pack(side=tk.RIGHT, padx=8)
         
         # --- KHUNG KẾT QUẢ (LOWER FRAME) ---
         res_frame = ttk.LabelFrame(main_paned, text=" 3. Kết Quả Tổ Hợp Cắt Tối Ưu Toàn Cục ", padding="6")
@@ -297,9 +317,9 @@ class SteelCuttingGUI:
         res_scroll_x = ttk.Scrollbar(self.res_tree_container, orient=tk.HORIZONTAL, command=self.tree_res.xview)
         self.tree_res.configure(yscrollcommand=res_scroll_y.set, xscrollcommand=res_scroll_x.set)
         
-        self.tree_res.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        res_scroll_y.pack(side=tk.RIGHT, fill=tk.Y)
         res_scroll_x.pack(side=tk.BOTTOM, fill=tk.X)
+        res_scroll_y.pack(side=tk.RIGHT, fill=tk.Y)
+        self.tree_res.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
         self._reset_res_headers()
         
@@ -308,6 +328,12 @@ class SteelCuttingGUI:
             tree.tag_configure("even", background="#e2e8f0")
             tree.tag_configure("odd", background="#ffffff")
             tree.tag_configure("remnant", background="#bbf7d0", foreground="#14532d")
+        self.tree_res.tag_configure(
+            "summary",
+            background="#dbeafe",
+            foreground="#1e3a8a",
+            font=("Segoe UI", 9, "bold")
+        )
 
     def _apply_zebra(self, tree: ttk.Treeview):
         """Tự động phân màu xen kẽ các hàng để nhìn rõ từng dòng như Excel"""
@@ -415,6 +441,13 @@ class SteelCuttingGUI:
         self._apply_zebra(self.tree_demands)
         self._apply_zebra(self.tree_inventory)
 
+        self.entry_dem_len.delete(0, tk.END)
+        self.entry_dem_qty.delete(0, tk.END)
+        self.btn_update_dem.config(state=tk.DISABLED)
+        self.entry_inv_len.delete(0, tk.END)
+        self.entry_inv_qty.delete(0, tk.END)
+        self.btn_update_inv.config(state=tk.DISABLED)
+
         # Ẩn khung thông báo còn thiếu
         self.frame_pending.pack_forget()
 
@@ -439,8 +472,11 @@ class SteelCuttingGUI:
         return "break"
 
     def _on_dem_qty_enter(self):
-        """Ấn Enter ở ô Số Lượng Bảng 1 -> Tự thêm dòng và nhảy về ô Dài Bảng 1"""
-        self.add_demand()
+        """Ấn Enter ở ô Số Lượng Bảng 1 -> Nếu đang chọn dòng thì cập nhật, nếu không thì thêm mới"""
+        if self.tree_demands.selection():
+            self.update_demand()
+        else:
+            self.add_demand()
         return "break"
 
     def _on_inv_len_enter(self):
@@ -450,8 +486,105 @@ class SteelCuttingGUI:
         return "break"
 
     def _on_inv_qty_enter(self):
-        """Ấn Enter ở ô Số Lượng Bảng 2 -> Tự thêm dòng và nhảy về ô Dài Bảng 2"""
-        self.add_inventory()
+        """Ấn Enter ở ô Số Lượng Bảng 2 -> Nếu đang chọn dòng thì cập nhật, nếu không thì thêm mới"""
+        if self.tree_inventory.selection():
+            self.update_inventory()
+        else:
+            self.add_inventory()
+        return "break"
+
+    def _on_demand_selected(self, event=None):
+        """Khi bấm chọn một dòng ở Bảng 1 -> Tự nạp dữ liệu lên ô nhập để chỉnh sửa"""
+        selected = self.tree_demands.selection()
+        if selected:
+            vals = self.tree_demands.item(selected[0])["values"]
+            raw_len = str(vals[0]).replace(".", "").replace(",", "")
+            qty = str(vals[1])
+            self.entry_dem_len.delete(0, tk.END)
+            self.entry_dem_len.insert(0, raw_len)
+            self.entry_dem_qty.delete(0, tk.END)
+            self.entry_dem_qty.insert(0, qty)
+            self.btn_update_dem.config(state=tk.NORMAL)
+            self.entry_dem_qty.focus_set()
+            self.entry_dem_qty.select_range(0, tk.END)
+        else:
+            self.btn_update_dem.config(state=tk.DISABLED)
+
+    def _on_demand_double_click(self, event):
+        """Nhấp đúp chuột vào dòng ở Bảng 1 -> Đưa con trỏ trực tiếp vào ô tương ứng"""
+        item = self.tree_demands.identify_row(event.y)
+        if not item:
+            return
+        col = self.tree_demands.identify_column(event.x)
+        self.tree_demands.selection_set(item)
+        self._on_demand_selected()
+        if col == "#1":
+            self.entry_dem_len.focus_set()
+            self.entry_dem_len.select_range(0, tk.END)
+        else:
+            self.entry_dem_qty.focus_set()
+            self.entry_dem_qty.select_range(0, tk.END)
+
+    def _on_dem_tree_click(self, event):
+        """Bấm chuột vào vùng trống Bảng 1 -> Bỏ chọn dòng và làm sạch ô nhập"""
+        item = self.tree_demands.identify_row(event.y)
+        if not item:
+            self.root.after_idle(self._on_demand_escape)
+
+    def _on_demand_escape(self, event=None):
+        """Bấm Escape -> Bỏ chọn dòng Bảng 1 và reset ô nhập"""
+        self.tree_demands.selection_remove(self.tree_demands.selection())
+        self.entry_dem_len.delete(0, tk.END)
+        self.entry_dem_qty.delete(0, tk.END)
+        self.btn_update_dem.config(state=tk.DISABLED)
+        self.entry_dem_len.focus_set()
+        return "break"
+
+    def _on_inventory_selected(self, event=None):
+        """Khi bấm chọn một dòng ở Bảng 2 -> Tự nạp dữ liệu lên ô nhập để chỉnh sửa"""
+        selected = self.tree_inventory.selection()
+        if selected:
+            vals = self.tree_inventory.item(selected[0])["values"]
+            raw_len = str(vals[0]).replace(".", "").replace(",", "")
+            qty = str(vals[1])
+            self.entry_inv_len.delete(0, tk.END)
+            self.entry_inv_len.insert(0, raw_len)
+            self.entry_inv_qty.delete(0, tk.END)
+            self.entry_inv_qty.insert(0, qty)
+            self.btn_update_inv.config(state=tk.NORMAL)
+            self.entry_inv_qty.focus_set()
+            self.entry_inv_qty.select_range(0, tk.END)
+        else:
+            self.btn_update_inv.config(state=tk.DISABLED)
+
+    def _on_inventory_double_click(self, event):
+        """Nhấp đúp chuột vào dòng ở Bảng 2 -> Đưa con trỏ trực tiếp vào ô tương ứng"""
+        item = self.tree_inventory.identify_row(event.y)
+        if not item:
+            return
+        col = self.tree_inventory.identify_column(event.x)
+        self.tree_inventory.selection_set(item)
+        self._on_inventory_selected()
+        if col == "#1":
+            self.entry_inv_len.focus_set()
+            self.entry_inv_len.select_range(0, tk.END)
+        else:
+            self.entry_inv_qty.focus_set()
+            self.entry_inv_qty.select_range(0, tk.END)
+
+    def _on_inv_tree_click(self, event):
+        """Bấm chuột vào vùng trống Bảng 2 -> Bỏ chọn dòng và làm sạch ô nhập"""
+        item = self.tree_inventory.identify_row(event.y)
+        if not item:
+            self.root.after_idle(self._on_inventory_escape)
+
+    def _on_inventory_escape(self, event=None):
+        """Bấm Escape -> Bỏ chọn dòng Bảng 2 và reset ô nhập"""
+        self.tree_inventory.selection_remove(self.tree_inventory.selection())
+        self.entry_inv_len.delete(0, tk.END)
+        self.entry_inv_qty.delete(0, tk.END)
+        self.btn_update_inv.config(state=tk.DISABLED)
+        self.entry_inv_len.focus_set()
         return "break"
 
     # --- CÁC HÀM XỬ LÝ SỰ KIỆN ---
@@ -471,10 +604,39 @@ class SteelCuttingGUI:
                 raise ValueError
             self.tree_demands.insert("", tk.END, values=(format_number(length), qty))
             self._apply_zebra(self.tree_demands)
+            self.tree_demands.selection_remove(self.tree_demands.selection())
+            self.btn_update_dem.config(state=tk.DISABLED)
             self.entry_dem_len.delete(0, tk.END)
             self.entry_dem_qty.delete(0, tk.END)
             self.entry_dem_len.focus_set()
             self._save_current_session()
+            self.lbl_status.config(text=f"Đã thêm vào Bảng 1: {format_number(length)} mm (SL: {qty})")
+        except ValueError:
+            messagebox.showwarning("Lỗi nhập", "Vui lòng nhập chiều dài và số lượng là số nguyên dương!")
+            self.entry_dem_len.focus_set()
+
+    def update_demand(self):
+        selected = self.tree_demands.selection()
+        if not selected:
+            messagebox.showinfo("Thông báo", "Vui lòng chọn một dòng trong Bảng 1 cần chỉnh sửa!")
+            return
+        val_l = self.entry_dem_len.get().strip().replace(".", "").replace(",", "")
+        val_q = self.entry_dem_qty.get().strip().replace(".", "").replace(",", "")
+        if not val_l:
+            self.entry_dem_len.focus_set()
+            return
+        if not val_q:
+            self.entry_dem_qty.focus_set()
+            return
+        try:
+            length = int(val_l)
+            qty = int(val_q)
+            if length <= 0 or qty <= 0:
+                raise ValueError
+            self.tree_demands.item(selected[0], values=(format_number(length), qty))
+            self._apply_zebra(self.tree_demands)
+            self._save_current_session()
+            self.lbl_status.config(text=f"Đã cập nhật Bảng 1: {format_number(length)} mm (SL: {qty})")
         except ValueError:
             messagebox.showwarning("Lỗi nhập", "Vui lòng nhập chiều dài và số lượng là số nguyên dương!")
             self.entry_dem_len.focus_set()
@@ -484,6 +646,9 @@ class SteelCuttingGUI:
         for item in selected:
             self.tree_demands.delete(item)
         self._apply_zebra(self.tree_demands)
+        self.entry_dem_len.delete(0, tk.END)
+        self.entry_dem_qty.delete(0, tk.END)
+        self.btn_update_dem.config(state=tk.DISABLED)
         self._save_current_session()
 
     def add_inventory(self):
@@ -502,10 +667,39 @@ class SteelCuttingGUI:
                 raise ValueError
             self.tree_inventory.insert("", tk.END, values=(format_number(length), qty))
             self._apply_zebra(self.tree_inventory)
+            self.tree_inventory.selection_remove(self.tree_inventory.selection())
+            self.btn_update_inv.config(state=tk.DISABLED)
             self.entry_inv_len.delete(0, tk.END)
             self.entry_inv_qty.delete(0, tk.END)
             self.entry_inv_len.focus_set()
             self._save_current_session()
+            self.lbl_status.config(text=f"Đã thêm vào Bảng 2: {format_number(length)} mm (SL: {qty})")
+        except ValueError:
+            messagebox.showwarning("Lỗi nhập", "Vui lòng nhập chiều dài và số lượng phôi tồn là số nguyên dương!")
+            self.entry_inv_len.focus_set()
+
+    def update_inventory(self):
+        selected = self.tree_inventory.selection()
+        if not selected:
+            messagebox.showinfo("Thông báo", "Vui lòng chọn một dòng trong Bảng 2 cần chỉnh sửa!")
+            return
+        val_l = self.entry_inv_len.get().strip().replace(".", "").replace(",", "")
+        val_q = self.entry_inv_qty.get().strip().replace(".", "").replace(",", "")
+        if not val_l:
+            self.entry_inv_len.focus_set()
+            return
+        if not val_q:
+            self.entry_inv_qty.focus_set()
+            return
+        try:
+            length = int(val_l)
+            qty = int(val_q)
+            if length <= 0 or qty <= 0:
+                raise ValueError
+            self.tree_inventory.item(selected[0], values=(format_number(length), qty))
+            self._apply_zebra(self.tree_inventory)
+            self._save_current_session()
+            self.lbl_status.config(text=f"Đã cập nhật Bảng 2: {format_number(length)} mm (SL: {qty})")
         except ValueError:
             messagebox.showwarning("Lỗi nhập", "Vui lòng nhập chiều dài và số lượng phôi tồn là số nguyên dương!")
             self.entry_inv_len.focus_set()
@@ -515,6 +709,9 @@ class SteelCuttingGUI:
         for item in selected:
             self.tree_inventory.delete(item)
         self._apply_zebra(self.tree_inventory)
+        self.entry_inv_len.delete(0, tk.END)
+        self.entry_inv_qty.delete(0, tk.END)
+        self.btn_update_inv.config(state=tk.DISABLED)
         self._save_current_session()
 
     def _reset_res_headers(self):
@@ -551,6 +748,12 @@ class SteelCuttingGUI:
             self.tree_inventory.delete(item)
         for item in self.tree_res.get_children():
             self.tree_res.delete(item)
+        self.entry_dem_len.delete(0, tk.END)
+        self.entry_dem_qty.delete(0, tk.END)
+        self.btn_update_dem.config(state=tk.DISABLED)
+        self.entry_inv_len.delete(0, tk.END)
+        self.entry_inv_qty.delete(0, tk.END)
+        self.btn_update_inv.config(state=tk.DISABLED)
         self.frame_pending.pack_forget()
         self._reset_res_headers()
         self.lbl_kpi_total.config(text="Tổng cây phôi: --")
@@ -578,8 +781,8 @@ class SteelCuttingGUI:
         try:
             std_L, inv, dem = read_file_data(filepath)
             self.clear_all(confirm=False)
-            self.entry_std_len.delete(0, tk.END)
-            if std_L > 0:
+            if std_L is not None and std_L > 0:
+                self.entry_std_len.delete(0, tk.END)
                 self.entry_std_len.insert(0, str(std_L))
             
             for it_len, qty in dem.items():
@@ -790,10 +993,20 @@ class SteelCuttingGUI:
         for item in self.tree_res.get_children():
             self.tree_res.delete(item)
             
+        total_qty = 0
+        total_cut_each = {it: 0 for it in items}
+        total_cut_len = 0
+        total_waste = 0
+
         for idx, p in enumerate(result["patterns"]):
+            total_qty += p.qty
+            total_cut_len += p.total_cut_length * p.qty
+            total_waste += p.waste * p.qty
+
             vals = [format_number(p.stock_length), p.qty]
             for it in items:
                 c = p.item_counts.get(it, 0)
+                total_cut_each[it] += c * p.qty
                 vals.append(c if c > 0 else "")
             vals.append(format_number(p.total_cut_length))
             vals.append(format_number(p.waste))
@@ -811,6 +1024,18 @@ class SteelCuttingGUI:
             vals.append(note)
             
             self.tree_res.insert("", tk.END, values=vals, tags=(tag,))
+
+        # Hàng TỔNG CỘNG các cây đã cắt được ở cuối Bảng Kết Quả
+        if result["patterns"]:
+            summary_vals = ["TỔNG CỘNG", format_number(total_qty)]
+            for it in items:
+                summary_vals.append(format_number(total_cut_each[it]))
+            summary_vals.append(format_number(total_cut_len))
+            summary_vals.append(format_number(total_waste))
+            comp_rate = result.get("completion_rate", 100.0)
+            summary_note = "Đủ 100% nhu cầu" if comp_rate >= 99.99 else f"Đã cắt {comp_rate:.1f}% nhu cầu"
+            summary_vals.append(summary_note)
+            self.tree_res.insert("", tk.END, values=summary_vals, tags=("summary",))
             
         # Tự động xuất file HTML báo cáo
         base_dir = get_base_dir()
